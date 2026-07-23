@@ -1,0 +1,126 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: Application git ref (branch, tag, or SHA)
+        required: false
+        default: main
+  repository_dispatch:
+    types: [deploy-app]
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TF_WORKDIR: terraform/environments/prod
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout infrastructure
+        uses: actions/checkout@v4
+
+      - name: Resolve application ref
+        id: app
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            echo "ref=${{ github.event.client_payload.ref || 'main' }}" >> "$GITHUB_OUTPUT"
+          elif [ -n "${{ github.event.inputs.app_ref }}" ]; then
+            echo "ref=${{ github.event.inputs.app_ref }}" >> "$GITHUB_OUTPUT"
+          elif [ -n "${{ vars.APP_REF }}" ]; then
+            echo "ref=${{ vars.APP_REF }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout application
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.APP_REPOSITORY }}
+          ref: ${{ steps.app.outputs.ref }}
+          path: app
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        id: image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY_NAME }}
+          IMAGE_TAG: ${{ steps.app.outputs.ref }}-${{ github.sha }}
+        run: |
+          IMAGE_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+          docker build \
+            --file Dockerfile \
+            --build-arg NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }} \
+            -t "${IMAGE_URI}" \
+            -t "${ECR_REGISTRY}/${ECR_REPOSITORY}:latest" \
+            app
+          docker push "${IMAGE_URI}"
+          docker push "${ECR_REGISTRY}/${ECR_REPOSITORY}:latest"
+          echo "uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform init
+        working-directory: ${{ env.TF_WORKDIR }}
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=prod/terraform.tfstate" \
+            -backend-config="region=${{ vars.AWS_REGION }}" \
+            -backend-config="dynamodb_table=${{ vars.TF_STATE_LOCK_TABLE }}" \
+            -backend-config="encrypt=true"
+
+      - name: Deploy application image
+        working-directory: ${{ env.TF_WORKDIR }}
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          APPLY_ARGS=(
+            -input=false
+            -auto-approve
+            -var="aws_region=${{ vars.AWS_REGION }}"
+            -var="project_name=${{ vars.PROJECT_NAME }}"
+            -var="environment=prod"
+            -var="github_repository=${{ github.repository }}"
+            -var="terraform_state_bucket_arn=arn:aws:s3:::${{ vars.TF_STATE_BUCKET }}"
+            -var="terraform_state_lock_table_arn=arn:aws:dynamodb:${{ vars.AWS_REGION }}:${{ vars.AWS_ACCOUNT_ID }}:table/${{ vars.TF_STATE_LOCK_TABLE }}"
+            -var="next_public_site_url=${{ vars.NEXT_PUBLIC_SITE_URL }}"
+            -var="contact_email=${{ vars.CONTACT_EMAIL }}"
+            -var="container_image=${{ steps.image.outputs.uri }}"
+          )
+
+          if [ -n "${RESEND_API_KEY}" ]; then
+            APPLY_ARGS+=("-var=resend_api_key=${RESEND_API_KEY}")
+          fi
+
+          terraform apply "${APPLY_ARGS[@]}"
+
+      - name: Wait for ECS service stability
+        run: |
+          aws ecs wait services-stable \
+            --cluster "${{ vars.PROJECT_NAME }}-prod" \
+            --services "${{ vars.PROJECT_NAME }}-prod"
+
+      - name: Print application URL
+        working-directory: ${{ env.TF_WORKDIR }}
+        run: terraform output application_url

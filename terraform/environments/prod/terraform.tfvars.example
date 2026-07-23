@@ -1,0 +1,15 @@
+aws_region                     = "us-west-2"
+project_name                   = "interactive-resume"
+environment                    = "prod"
+github_repository              = "EtienneFokou-E18560/interactive-resume-infra"
+terraform_state_bucket_arn     = "arn:aws:s3:::interactive-resume-prod-tfstate-123456789012"
+terraform_state_lock_table_arn = "arn:aws:dynamodb:us-west-2:123456789012:table/interactive-resume-prod-tf-locks"
+next_public_site_url           = "http://interactive-resume-prod-alb-1234567890.us-west-2.elb.amazonaws.com"
+contact_email                  = "etienne56@gmail.com"
+
+# Optional HTTPS
+# acm_certificate_arn = "arn:aws:acm:us-west-2:123456789012:certificate/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+# next_public_site_url = "https://resume.example.com"
+
+# Optional contact form email delivery (stored in SSM)
+# resend_api_key = "re_xxxxxxxx"
