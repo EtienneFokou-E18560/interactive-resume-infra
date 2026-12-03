@@ -142,8 +142,8 @@ data "aws_iam_policy_document" "github_actions" {
   }
 
   statement {
-    sid    = "PassRoles"
-    effect = "Allow"
+    sid     = "PassRoles"
+    effect  = "Allow"
     actions = ["iam:PassRole"]
     resources = [
       aws_iam_role.ecs_task_execution.arn,

@@ -68,12 +68,12 @@ module "alb" {
 module "iam" {
   source = "../../modules/iam"
 
-  project_name      = var.project_name
-  environment       = var.environment
-  aws_region        = var.aws_region
-  github_repository = var.github_repository
+  project_name       = var.project_name
+  environment        = var.environment
+  aws_region         = var.aws_region
+  github_repository  = var.github_repository
   ecr_repository_arn = module.ecr.repository_arn
-  state_bucket_arn  = var.terraform_state_bucket_arn
+  state_bucket_arn   = var.terraform_state_bucket_arn
   dynamodb_table_arn = var.terraform_state_lock_table_arn
 }
 
