@@ -22,6 +22,8 @@ env:
 
 jobs:
   terraform:
+    # Skipped (not failed) until the AWS variables in DEPLOYMENT.md are set on the repo.
+    if: ${{ vars.AWS_REGION != '' }}
     runs-on: ubuntu-latest
 
     steps:
